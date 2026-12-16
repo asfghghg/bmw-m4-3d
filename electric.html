@@ -498,7 +498,7 @@ var PARTS=[
 [9,"尾厢盖与碳尾翼","Trunk Lid with Carbon Lip Spoiler",1,"鸭尾碳纤维小尾翼提供后轴下压力，尾厢盖为 CFRP。","CFRP","—"],
 [10,"LED 尾灯","LED Taillights",1,"横向光带尾灯，制动与回收强度联动显示。","LED","—"],
 [11,"后扩散器","Rear Diffuser (No Exhaust Cutouts)",1,"纯电无排气切口，扩散器鳍片完整梳理电池包下气流。","CFRP","无排气"],
-[12,"充电口","Charge Port (CCS, ex-Fuel Flap)",1,"原加油口位置改为充电口：左后翼子板 CCS 直流快充，盖板与车身同色、与翼子板齐平关闭，拆解时随车身主体移动，不单独飞出。","CCS","800V 快充"],
+[12,"充电口","Charge Port (CCS, ex-Fuel Flap)",1,"原加油口位置改为充电口：右后翼子板 CCS 直流快充，盖板与车身同色、与翼子板齐平关闭，拆解时随车身主体移动，不单独飞出。","CCS","800V 快充"],
 [13,"M 后视镜","M Mirrors",1,"双支柱 M 后视镜，碳纤维镜壳，集成盲区监测指示。","CFRP 镜壳","—"],
 [14,"前翼子板","Front Fenders",1,"带鲨鱼腮导流口的前翼子板，轮拱外扩容纳 19 寸前轮。","铝","19″ 前轮"],
 [15,"EV 专用车架","EV Unibody Frame",2,"原车 GLB 车身骨架与轮舱内衬保留，地板中央改为电池托盘腔体，扭转刚度优先。","钢 / 铝","—"],
@@ -873,13 +873,14 @@ box(g49,.46,.26,.36,aluMat,.4,.58,1.72);tube(g49,[[.4,.68,1.74],[.18,.56,1.96],[
 var g50=partGroup(50,V(.5,.3,.7));
 box(g50,.29,.19,.21,glossBlack,.52,.58,1.8);box(g50,.25,.04,.17,redAccent,.52,.695,1.8);
 box(g50,.38,.13,.28,darkMetal,-.43,.63,1.76);box(g50,.32,.04,.22,orangeMat,-.43,.715,1.76);
-/* charge port where the fuel flap was: lid inset flush into the left rear
-   quarter (seam frame behind, painted lid a few mm proud), closed at 0%
-   with zero displacement. Explode vector is the body shell's own
-   [0,.18,-.1], so it only ever moves with the shell, never detached. */
+/* charge port where the fuel flap was. This procedural copy only serves
+   the fallback shell; once the GLB loads, placeChargePortOnShell() raycasts
+   the real quarter panel and re-seats the lid flush on its surface as a
+   child of the body shell, so it can never float detached at any explode
+   factor. Explode vector is the body shell's own [0,.18,-.1]. */
 var g12=partGroup(12,V(0,.18,-.1));
-box(g12,.02,.17,.24,glossBlack,-.868,.9,-1.72,0,-.15,-.18);
-box(g12,.016,.15,.22,paintMat,-.876,.9,-1.72,0,-.15,-.18);
+box(g12,.02,.165,.215,glossBlack,-.8,.95,-1.8,0,-.12,-.14);
+box(g12,.016,.15,.2,paintMat,-.806,.95,-1.8,0,-.12,-.14);
 }
 
 /* ---------- GLB shell (BMW M4 CSL, CC BY 4.0) ---------- */
@@ -1003,6 +1004,48 @@ if(!shellByPart[id])shellByPart[id]=sub;});
 var note=$("loading");note.innerHTML="<div>GLB 外壳加载失败，已切换程序化外壳</div><small>"+reason+"</small>";
 setTimeout(function(){note.style.display="none";},2600);
 finishShell();}
+/* Seat the charge-port lid on the GLB quarter panel itself: raycast the
+   body shell from outboard at the old fuel-flap station (right rear
+   quarter, behind/above the rear arch), then parent the lid to that shell
+   subgroup aligned to the surface normal, sunk so its face sits ~2 mm
+   proud. Being a child of the shell, it inherits the shell's explode
+   motion exactly and is flush at 0% by construction. */
+function placeChargePortOnShell(){
+var bodies=shellGroups.filter(function(s){return s.id===8;});
+if(!bodies.length)return;
+var bodySub=null,bestVol=-1;
+bodies.forEach(function(s){var sz=new THREE.Box3().setFromObject(s.group).getSize(new THREE.Vector3());
+var vol=sz.x*sz.y*sz.z;if(vol>bestVol){bestVol=vol;bodySub=s.group;}});
+var meshes=[];bodySub.traverse(function(o){if(o.isMesh)meshes.push(o);});
+var ray=new THREE.Raycaster(),hit=null;
+var stations=[[.95,-1.8],[.92,-1.74],[.98,-1.86],[.9,-1.68],[1.0,-1.92],[.88,-1.62]];
+for(var i=0;i<stations.length&&!hit;i++){
+ray.set(new THREE.Vector3(-3,stations[i][0]+carRoot.position.y,stations[i][1]),
+new THREE.Vector3(1,0,0));
+var hits=ray.intersectObjects(meshes,false);
+for(var j=0;j<hits.length;j++){if(hits[j].point.x<-0.55){hit=hits[j];break;}}}
+if(!hit)return;
+var n=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+if(n.x>0)n.negate();
+var xAxis=new THREE.Vector3(0,1,0).cross(n).normalize(); /* lid width along the car */
+var yAxis=n.clone().cross(xAxis).normalize();
+var qWorld=new THREE.Quaternion().setFromRotationMatrix(
+new THREE.Matrix4().makeBasis(xAxis,yAxis,n));
+var charge=new THREE.Group();charge.userData.partId=12;
+var frame=box(charge,.215,.165,.012,glossBlack,0,0,-.002);
+var lid=box(charge,.2,.15,.012,paintMat,0,0,.002);
+frame.castShadow=lid.castShadow=false;
+frame.userData.partId=lid.userData.partId=12;
+bodySub.add(charge);
+bodySub.updateWorldMatrix(true,false);
+charge.position.copy(bodySub.worldToLocal(
+hit.point.clone().addScaledVector(n,-.004)));
+var pq=bodySub.getWorldQuaternion(new THREE.Quaternion());
+charge.quaternion.copy(pq.invert().multiply(qWorld));
+/* retire the procedural stand-in; the shell-seated lid is part 12 now */
+var pg=partGroups[12];if(pg)while(pg.children.length)pg.remove(pg.children[0]);
+shellGroups.push({group:charge,id:12});
+shellByPart[12]=charge;}
 function loadShell(){
 if(!THREE.GLTFLoader){fallbackShell("GLTFLoader unavailable");return;}
 var loader=new THREE.GLTFLoader();
@@ -1070,7 +1113,7 @@ o.userData.partId=/caliper/i.test(rawName)?36:k.cls.id;}});
 regExplode(sub,vec);shellGroups.push({group:sub,id:k.cls.id});
 if(!shellByPart[k.cls.id])shellByPart[k.cls.id]=sub;
 if(k.cls.id===35&&!shellByPart[36])shellByPart[36]=sub;});
-scene.remove(wrap);shellLoaded=true;
+scene.remove(wrap);shellLoaded=true;placeChargePortOnShell();
 $("loading").style.display="none";finishShell();
 }catch(err){if(wrap&&wrap.parent)wrap.parent.remove(wrap);
 fallbackShell(String(err&&err.message||err));}
