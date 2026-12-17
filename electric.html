@@ -280,7 +280,7 @@ input[type=range]{min-width:54px}
         <button class="tbtn quickLayer" data-qlayer="5">座舱</button>
         <button class="tbtn quickLayer" data-qlayer="3">电池电机</button>
         <button class="tbtn" id="lightsBtn">灯光</button>
-        <button class="tbtn" id="runBtn">运转</button>
+        <button class="tbtn" id="runBtn" aria-pressed="false">运转</button>
         <button class="tbtn" id="xrayBtn">透视</button>
         <button class="tbtn" id="sectionBtn">剖切</button>
         <button class="tbtn" id="wireBtn">线框</button>
@@ -521,10 +521,10 @@ var PARTS=[
 [32,"前悬架","Double-Joint Spring Strut Front (GLB)",4,"原车 GLB 下摆臂、转向节与拉杆保留，双球节弹簧减震支柱前悬，虚拟主销减小扭矩转向。","双球节","—"],
 [33,"后悬架","Five-Link Rear Suspension (GLB)",4,"原车 GLB 上下摆臂与转向节保留，五连杆后悬精确控制后轮束角，承受后电机大扭矩。","五连杆","—"],
 [34,"自适应 M 减震器","Adaptive M Coilovers (GLB)",4,"原车 GLB 前支柱与后减震弹簧保留，电控阻尼、弹簧与减震同轴，模式随驾驶模式切换。","电控阻尼","—"],
-[35,"M 复合刹车盘","M Compound Brake Discs",4,"打孔通风刹车盘，与动能回收协同制动，回收优先、摩擦补足。","打孔通风盘","回收制动"],
-[36,"M 刹车卡钳","M Brake Calipers",4,"蓝色 M 卡钳，前六活塞固定式，脚感与回收踏板标定一致。","固定式卡钳","—"],
-[37,"前轮组","19″ Front Aero Forged Wheels",4,"19 寸锻造轮毂配低滚阻轮胎，爆炸时向外平移露出刹车与悬架。","锻造铝","19″"],
-[38,"后轮组","20″ Rear Aero Forged Wheels",4,"20 寸后轮更宽，承受后轴扭矩，轮胎为 EV 优化配方。","锻造铝","20″"],
+[35,"M 复合刹车盘","M Compound Brake Discs",4,"打孔通风刹车盘，与动能回收协同制动，回收优先、摩擦补足。开运转时与轮组同步滚动。","打孔通风盘","回收制动"],
+[36,"M 刹车卡钳","M Brake Calipers",4,"蓝色 M 卡钳，前六活塞固定式，脚感与回收踏板标定一致。运转时卡钳固定不动，刹车盘在其中转动。","固定式卡钳","—"],
+[37,"前轮组","19″ Front Aero Forged Wheels",4,"19 寸锻造轮毂配低滚阻轮胎，爆炸时向外平移露出刹车与悬架。开运转时绕轮心滚动。","锻造铝","19″"],
+[38,"后轮组","20″ Rear Aero Forged Wheels",4,"20 寸后轮更宽，承受后轴扭矩，轮胎为 EV 优化配方。开运转时绕轮心滚动。","锻造铝","20″"],
 [39,"防倾杆","Anti-Roll Bars (GLB)",4,"原车 GLB 前后防倾杆与连杆保留，抑制侧倾，电池平铺后侧倾力臂更小、标定更运动。","空心杆","—"],
 [40,"转向齿条","Steering Rack (GLB)",4,"原车 GLB 转向机保留，电动助力转向齿条，转向比随速可变，M 模式更直接。","EPS","—"],
 [42,"仪表台","Dashboard Assembly (GLB Interior)",5,"原车 GLB 仪表台保留：皮质包覆、碳纤维饰板、HUD 与出风口，拆解时整层升出车身。","碳纤维饰板","—"],
@@ -684,6 +684,16 @@ var carRoot=new THREE.Group();scene.add(carRoot);
 var kernelRoot=new THREE.Group();carRoot.add(kernelRoot);
 var kernelScaleY=1,kernelScaleZ=1;
 var explodables=[],partGroups={},clickMeshes=[],cornerSubs=[],cockpitGlow=null,ambientGroup=null,rotors=[];
+/* wheel spin: every rim / tyre / brake-disc node rides an axle pivot
+   (world-X through the wheel centre) inside its explode subgroup, so
+   运转 rolls all four wheels in sync assembled or exploded. Calipers
+   and hubs are never put on a pivot: they stay fixed. One shared
+   wheelAngle drives every pivot, so parts registered late (GLB load)
+   join already in phase. */
+var wheelSpinners=[],wheelAngle=0,runSpeed=0,WHEEL_SPEED=10;
+function addWheelSpinner(pivot){pivot.rotation.x=wheelAngle;wheelSpinners.push(pivot);return pivot;}
+function applyWheelSpin(){wheelSpinners.forEach(function(p){p.rotation.x=wheelAngle;});
+rotors.forEach(function(r){r.rotation.x=wheelAngle*1.6;});}
 var DETAIL_IDS={15:1,23:1,24:1,25:1,27:1,29:1,30:1,31:1,32:1,33:1,34:1,35:1,36:1,39:1,40:1,49:1,50:1};
 function stageT(id,t){/* two-stage: systems apart first, then part-level stagger */
 if(DETAIL_IDS[id])return t<.5?t*.45:.225+(t-.5)*1.55;
@@ -876,6 +886,16 @@ box(g50,.38,.13,.28,darkMetal,-.43,.63,1.76);box(g50,.32,.04,.22,orangeMat,-.43,
 /* Part 12 充电口 is the GLB body's own fuel-filler position, named in the
    parts list only: no procedural flap mesh is added, so nothing can float
    detached from the body at any explode factor. */
+/* procedural discs / wheels (visible before the GLB lands, or if a GLB
+   corner is missing) get the same axle pivots as the GLB hardware */
+scene.updateMatrixWorld(true);
+cornerSubs.forEach(function(sub){var u=sub.userData.corner;
+if(!u||(u.partId!==35&&u.partId!==37&&u.partId!==38)||!sub.children.length)return;
+var pivot=new THREE.Group();sub.add(pivot);
+pivot.position.set(0,u.partId===38?WHEEL_R+.012:WHEEL_R,u.front?AXLE_F:AXLE_R);
+sub.updateMatrixWorld(true);
+sub.children.slice().forEach(function(ch){if(ch!==pivot)pivot.attach(ch);});
+addWheelSpinner(pivot);});
 }
 
 /* ---------- GLB shell (BMW M4 CSL, CC BY 4.0) ---------- */
@@ -989,9 +1009,10 @@ var roof=box(g,1.3,.05,1.5,carbonMat,0,1.44,-.35);roof.userData.partId=3;
 while(pg.children.length)pg.remove(pg.children[0]);});
 [[1,AXLE_F],[-1,AXLE_F],[1,AXLE_R],[-1,AXLE_R]].forEach(function(c){
 var id=c[1]>0?37:38,sub=new THREE.Group();carRoot.add(sub);fallbackSubs.push(sub);
-var wm=mesh(sub,new THREE.TorusGeometry(.26,.09,12,36),tireMat,c[0]*.8,WHEEL_R,c[1],0,Math.PI/2,0);
+var pivot=new THREE.Group();pivot.position.set(0,WHEEL_R,c[1]);sub.add(pivot);addWheelSpinner(pivot);
+var wm=mesh(pivot,new THREE.TorusGeometry(.26,.09,12,36),tireMat,c[0]*.8,0,0,0,Math.PI/2,0);
 wm.userData.partId=id;
-var rm=cyl(sub,.21,.16,rimMat,c[0]*.8,WHEEL_R,c[1],0,0,Math.PI/2,28);
+var rm=cyl(pivot,.21,.16,rimMat,c[0]*.8,0,0,0,0,Math.PI/2,28);
 rm.userData.partId=id;
 regExplode(sub,new THREE.Vector3(c[0]*1.02,0,c[1]>0?.12:-.12));
 shellGroups.push({group:sub,id:id});
@@ -1054,15 +1075,32 @@ var keptIds={};kept.forEach(function(k){keptIds[k.cls.id]=1;});
 if(!keptIds[id])return;glbReplaced[id]=1;var g=partGroups[id];if(!g)return;
 while(g.children.length)g.remove(g.children[0]);});
 /* split into exploded subgroups, preserving world transforms */
+scene.updateMatrixWorld(true);
 kept.forEach(function(k){
 var c=bbCenter(k.node),side=c.x>=0?1:-1;
 var vec=new THREE.Vector3(c2v(k.cls.vec[0],side,k.cls),k.cls.vec[1],k.cls.vec[2]);
-var sub=new THREE.Group();sub.userData.partId=k.cls.id;carRoot.add(sub);sub.attach(k.node);
-k.node.traverse(function(o){if(o.isMesh){
+var sub=new THREE.Group();sub.userData.partId=k.cls.id;carRoot.add(sub);
+if(k.cls.id===35||k.cls.id===37||k.cls.id===38){
+/* rim, tyre and brake disc share the same authored wheel centre
+   (identical y/z, x along the axle), so a pivot on that axle line
+   rolls each about the true wheel centre; the explode subgroup
+   above it still slides the whole corner outward */
+var axlePt=k.node.getWorldPosition(new THREE.Vector3());
+var pivot=new THREE.Group();sub.add(pivot);sub.updateMatrixWorld(true);
+pivot.position.copy(sub.worldToLocal(axlePt));
+pivot.attach(k.node);addWheelSpinner(pivot);
+}else sub.attach(k.node);
+sub.traverse(function(o){if(o.isMesh){
 o.castShadow=partById[k.cls.id].layer!==5;o.receiveShadow=true;
 var rawName=(Array.isArray(o.material)?(o.material[0]&&o.material[0].name):(o.material&&o.material.name))||"";
 o.material=Array.isArray(o.material)?o.material.map(function(m){return reauthor(m,k.cls.id);}):reauthor(o.material,k.cls.id);
 o.userData.partId=/caliper/i.test(rawName)?36:k.cls.id;}});
+if(k.cls.id===35){
+/* the caliper lives inside the GLB brake-disc node but is bolted to
+   the hub carrier: lift it out of the spin pivot so the disc rotates
+   inside a stationary caliper (it still explodes with the disc) */
+var calipers=[];sub.traverse(function(o){if(o.isMesh&&o.userData.partId===36)calipers.push(o);});
+calipers.forEach(function(m){sub.attach(m);});}
 regExplode(sub,vec);shellGroups.push({group:sub,id:k.cls.id});
 if(!shellByPart[k.cls.id])shellByPart[k.cls.id]=sub;
 if(k.cls.id===35&&!shellByPart[36])shellByPart[36]=sub;});
@@ -1105,7 +1143,10 @@ lampRig.push({spot:spot});});
 tails.slice(0,2).forEach(function(sub,i){var side=i===0?-1:1;
 var lp=lampPos(sub,new THREE.Vector3(side*.66,.88,-2.15));
 var glow=new THREE.Sprite(tailGlowMat);glow.position.copy(lp);glow.scale.set(1.2,.4,1);sub.group.add(glow);});}
-function finishShell(){buildLampRig();rebuildClickMeshes();applyLayer(currentLayer);applyExplode();resize();measureCalloutAnchors();dirty=true;}
+function finishShell(){buildLampRig();rebuildClickMeshes();applyLayer(currentLayer);applyExplode();resize();measureCalloutAnchors();dirty=true;
+/* callout labels only appear once the shell is in: under the loading
+   overlay they would be visible-but-unreachable buttons */
+labelsReady=true;if(labelsOn)setLabels(true);else syncAutoLabels();}
 function rebuildClickMeshes(){clickMeshes=[];
 Object.keys(partGroups).forEach(function(id){partGroups[id].traverse(function(o){
 if(o.isMesh){o.userData.partId=+id;clickMeshes.push(o);}});});
@@ -1302,7 +1343,7 @@ controls.target.set(0,fitCenterY+.42*explodeCur,0);fitDirty=true;resize();dirty=
 /* toolbar: 运转 rotor / 透视 x-ray shell / 剖切 clipping section */
 var runOn=false;
 $("runBtn").addEventListener("click",function(){runOn=!runOn;
-this.classList.toggle("on",runOn);dirty=true;});
+this.classList.toggle("on",runOn);this.setAttribute("aria-pressed",runOn?"true":"false");dirty=true;});
 var xrayOn=false;
 $("xrayBtn").addEventListener("click",function(){xrayOn=!xrayOn;
 this.classList.toggle("on",xrayOn);
@@ -1384,7 +1425,7 @@ var CALLOUTS=[
 [42,[-.55,.95,.55],[0,1.35,0]],
 [44,[-.58,.92,-.28],[0,1.35,0]],[46,[0,.68,.1],[0,1.35,0]],
 [49,[-.6,.6,2.02],[0,.3,.85]]];
-var labelsOn=false,calloutEls=[];
+var labelsOn=false,labelsReady=false,calloutEls=[];
 /* Anchor point as a fraction of the part's real bounding box, measured once
    the GLB shell is placed, so leader dots land on the actual geometry
    (roof panel, trunk lid, door skin...) instead of a design-datum guess. */
@@ -1430,8 +1471,8 @@ calloutEls.push({c:c,el:b,line:line,dot:dot,side:-1,sideShown:-1,lx:0,ly:0,w:0,h
 var labelsSuppress=false;
 function setLabels(on){labelsOn=on;$("labelsBtn").classList.toggle("on",on);dirty=true;
 var cw=$("callouts"),lw=$("leaders");
-if(on){cw.style.display="";lw.style.display="";cw.style.opacity=0;lw.style.opacity=0;
-setTimeout(function(){if(labelsOn){cw.style.opacity=1;lw.style.opacity=1;}},40);}
+if(on&&!labelsReady)return; /* pending: finishShell shows them */
+if(on){cw.style.display="";lw.style.display="";cw.style.opacity=1;lw.style.opacity=1;}
 else{cw.style.opacity=0;lw.style.opacity=0;
 setTimeout(function(){if(!labelsOn){cw.style.display="none";lw.style.display="none";}},370);}}
 function syncAutoLabels(){if(explodeTarget<.3){labelsSuppress=false;
@@ -1520,7 +1561,8 @@ camera.position.copy(controls.target).add(off.setLength(dist));}
 camera.updateProjectionMatrix();
 calloutEls.forEach(function(o){o.w=0;o.h=0;});dirty=true;}
 window.addEventListener("resize",resize);window.addEventListener("orientationchange",function(){setTimeout(resize,120);});resize();setTimeout(resize,350);
-var frame=0,dirty=true;controls.addEventListener("change",function(){dirty=true;});var reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var frame=0,dirty=true,lastCalloutKey="",calloutsSettled=false;
+controls.addEventListener("change",function(){dirty=true;});var reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 if(reduced){explodeCur=explodeTarget=.58;}
 var lastFrameT=performance.now();
 function loop(){requestAnimationFrame(loop);frame++;
@@ -1534,9 +1576,27 @@ explodeCur+=(explodeTarget-explodeCur)*.16;
 /* snap exactly onto the target: displacement is strictly 0 at factor 0 */
 if(Math.abs(explodeCur-explodeTarget)<.003)explodeCur=explodeTarget;
 applyExplode();dirty=true;}
-if(runOn){rotors.forEach(function(r){r.rotation.x+=dt*9;});dirty=true;}
+/* 运转: wheels + motor rotors spool up / coast down smoothly instead
+   of snapping to full speed; switching off decelerates to a full stop */
+var runTarget=runOn?WHEEL_SPEED:0;
+if(runSpeed!==runTarget){runSpeed+=(runTarget-runSpeed)*(1-Math.exp(-dt/(runOn?.85:1.05)));
+if(Math.abs(runTarget-runSpeed)<.015){runSpeed=runTarget;dirty=true;}}
+if(runSpeed>0){wheelAngle=(wheelAngle+runSpeed*dt)%(Math.PI*2);applyWheelSpin();dirty=true;}
 controls.update();
-if(dirty||controls.autoRotate){if(Math.abs(explodeCur-explodeTarget)<.012)renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);dirty=updateCallouts()>.6;
+if(dirty||controls.autoRotate){
+/* shadow map only when the car itself moves: re-rendering it for
+   spinning spokes doubles frame cost for no visible gain */
+if(Math.abs(explodeCur-explodeTarget)<.012&&runSpeed<=0)renderer.shadowMap.needsUpdate=true;
+renderer.render(scene,camera);
+/* callout layout only when camera / explode / selection changed and
+   labels have finished easing: anchors don't move when wheels spin */
+var ck=[camera.position.x,camera.position.y,camera.position.z,
+controls.target.x,controls.target.y,controls.target.z,explodeCur]
+.map(function(v){return v.toFixed(4);}).join(",")+"|"+labelsOn+"|"+currentLayer+
+"|"+selectedId+"|"+glEl.clientWidth+"x"+glEl.clientHeight;
+if(ck!==lastCalloutKey||!calloutsSettled){lastCalloutKey=ck;
+calloutsSettled=updateCallouts()<=.6;dirty=!calloutsSettled;}
+else dirty=false;
 if(selectedId)updateHighlight();}}
 /* procedural photo-studio environment: overhead softbox + side strips give
    the paint long, clean reflections instead of a generic room */
